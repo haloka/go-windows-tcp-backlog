@@ -1,5 +1,6 @@
-> **Filed upstream as:** [golang/go#84519](https://github.com/golang/go/issues/84519)
-> **Title:** `net: on Windows, TCP listeners get a backlog of 200 despite requesting SOMAXCONN`
+# net: on Windows, TCP listeners get a backlog of 200 despite requesting SOMAXCONN
+
+> Filed as [golang/go#84519](https://github.com/golang/go/issues/84519).
 
 ### Go version
 - Tested on `go1.27.4 windows/amd64` (Windows 11 Workstation), `go1.27.5 windows/amd64` (Windows Server 2022 & 2025 Datacenter), and `go1.28-devel_7e6bb527` (`master` commit `7e6bb52768`, verified `src/net/sock_windows.go` is unchanged).

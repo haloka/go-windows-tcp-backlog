@@ -8,7 +8,7 @@ Independent root-cause analysis, minimal reproducers, Windows Server SKU verific
 |---|---|---|
 | Local Windows 11 RCA & 2-Process Benchmarks | Completed | [REPORT.md](./REPORT.md) |
 | Windows Server 2022 & 2025 CI Verification + `gotip` Regression | **Completed (5/5 PASS)** | [Actions Run #52677916978](https://github.com/haloka/go-windows-tcp-backlog/actions/runs/52677916978) / [#52678833198](https://github.com/haloka/go-windows-tcp-backlog/actions/runs/52678833198) |
-| Upstream `golang/go` Issue | **Opened** | [golang/go#84519](https://github.com/golang/go/issues/84519) ([draft](./UPSTREAM_ISSUE_DRAFT.md)) |
+| Upstream `golang/go` Issue | **Opened** | [golang/go#84519](https://github.com/golang/go/issues/84519) ([archive](./UPSTREAM_ISSUE.md)) |
 | Upstream Gerrit CL (Option B) | Ready once direction confirmed | [stdlib_option_b.patch](./stdlib_option_b.patch) |
 
 ## Verified Across 3 Windows SKUs + Linux (`gotip`)
@@ -38,7 +38,7 @@ On Windows, Go's `net.maxListenerBacklog()` in `src/net/sock_windows.go` returns
 - [`cmd/winnetbench/main.go`](./cmd/winnetbench/main.go) — Two-process TCP burst & HTTP/1.1 Keep-Alive / Chunked load harness (QPC timing, CPU affinity mask, Winsock errno breakdown, pprof/trace).
 - [`pinner_windows_test.go`](./pinner_windows_test.go) — Separate microbenchmark isolating Go 1.27 `CL 753560` (`runtime.Pinner`) `span.speciallock` contention (kept strictly out of the backlog Issue).
 - [`REPORT.md`](./REPORT.md) — Complete root-cause analysis report with control-variable tables, kernel NonPagedPool measurements, and profiling breakdown.
-- [`UPSTREAM_ISSUE_DRAFT.md`](./UPSTREAM_ISSUE_DRAFT.md) — Ready-to-file English `golang/go` Issue text (updated with Windows Server 2022/2025 & `gotip` CI results).
+- [`UPSTREAM_ISSUE.md`](./UPSTREAM_ISSUE.md) — Archived text of upstream [golang/go#84519](https://github.com/golang/go/issues/84519).
 - [`stdlib_option_b.patch`](./stdlib_option_b.patch) — Unified diff preview against `golang/go` `master` (includes unit test `TestListenBacklog` and integration test `TestTCPListenerBacklog`).
 - [`.github/workflows/verify-backlog.yml`](./.github/workflows/verify-backlog.yml) — GitHub Actions workflow verifying `windows-2022`, `windows-2025`, and `ubuntu-latest`.
 - [`LICENSE`](./LICENSE) — MIT License.
