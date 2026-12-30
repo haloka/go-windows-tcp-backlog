@@ -37,7 +37,7 @@ On Windows, Go's `net.maxListenerBacklog()` in `src/net/sock_windows.go` returns
 - [`sku_probe_windows_test.go`](./sku_probe_windows_test.go) — Exact pending-connection capacity probe across IPv4 (up to 4,500), IPv6, dual-stack, plain Winsock re-`listen`, and `AF_UNIX`.
 - [`cmd/winnetbench/main.go`](./cmd/winnetbench/main.go) — Two-process TCP burst & HTTP/1.1 Keep-Alive / Chunked load harness (QPC timing, CPU affinity mask, Winsock errno breakdown, pprof/trace).
 - [`pinner_windows_test.go`](./pinner_windows_test.go) — Separate microbenchmark isolating Go 1.27 `CL 753560` (`runtime.Pinner`) `span.speciallock` contention (kept strictly out of the backlog Issue).
-- [`REPORT.md`](./REPORT.md) — Complete Chinese root-cause analysis report with control-variable tables and profiling breakdown.
+- [`REPORT.md`](./REPORT.md) — Complete root-cause analysis report with control-variable tables, kernel NonPagedPool measurements, and profiling breakdown.
 - [`UPSTREAM_ISSUE_DRAFT.md`](./UPSTREAM_ISSUE_DRAFT.md) — Ready-to-file English `golang/go` Issue text (updated with Windows Server 2022/2025 & `gotip` CI results).
 - [`stdlib_option_b.patch`](./stdlib_option_b.patch) — Unified diff preview against `golang/go` `master` (includes unit test `TestListenBacklog` and integration test `TestTCPListenerBacklog`).
 - [`.github/workflows/verify-backlog.yml`](./.github/workflows/verify-backlog.yml) — GitHub Actions workflow verifying `windows-2022`, `windows-2025`, and `ubuntu-latest`.
