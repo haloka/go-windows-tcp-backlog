@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.go text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.patch text eol=lf
+*.bat text eol=crlf

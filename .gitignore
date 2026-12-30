@@ -1,0 +1,5 @@
+*.exe
+*.prof
+*.trace
+*.log
+go-tip/

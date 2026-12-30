@@ -1,0 +1,117 @@
+diff --git a/src/net/fd_unix.go b/src/net/fd_unix.go
+index e16eeab..10281a4 100644
+--- a/src/net/fd_unix.go
++++ b/src/net/fd_unix.go
+@@ -23,6 +23,10 @@ const (
+ 	writeMsgSyscallName = "sendmsg"
+ )
+ 
++func listenBacklog(family, backlog int) int {
++	return backlog
++}
++
+ func newFD(sysfd, family, sotype int, net string) *netFD {
+ 	return &netFD{
+ 		pfd: poll.FD{
+diff --git a/src/net/net_windows_test.go b/src/net/net_windows_test.go
+index 0a5c77f..ac0efd8 100644
+--- a/src/net/net_windows_test.go
++++ b/src/net/net_windows_test.go
+@@ -625,3 +625,49 @@ nextWant:
+ 		t.Errorf("getmac lists %q, but it could not be found among Go interfaces %v", name, have)
+ 	}
+ }
++
++func TestListenBacklog(t *testing.T) {
++	tests := []struct {
++		family  int
++		backlog int
++		want    int
++	}{
++		{syscall.AF_INET, syscall.SOMAXCONN, -4096},
++		{syscall.AF_INET6, syscall.SOMAXCONN, -4096},
++		{syscall.AF_UNIX, syscall.SOMAXCONN, syscall.SOMAXCONN},
++		{syscall.AF_INET, 128, 128},
++	}
++	for _, tc := range tests {
++		if got := listenBacklog(tc.family, tc.backlog); got != tc.want {
++			t.Errorf("listenBacklog(%d, %d) = %d, want %d", tc.family, tc.backlog, got, tc.want)
++		}
++	}
++}
++
++func TestTCPListenerBacklog(t *testing.T) {
++	ln, err := Listen("tcp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("Listen: %v", err)
++	}
++	defer ln.Close()
++
++	const want = 256
++	conns := make([]Conn, 0, want)
++	defer func() {
++		for _, c := range conns {
++			if tc, ok := c.(*TCPConn); ok {
++				_ = tc.SetLinger(0)
++			}
++			_ = c.Close()
++		}
++	}()
++
++	addr := ln.Addr().String()
++	for i := range want {
++		c, err := DialTimeout("tcp4", addr, 2*time.Second)
++		if err != nil {
++			t.Fatalf("Dial %d/%d failed: %v", i+1, want, err)
++		}
++		conns = append(conns, c)
++	}
++}
+diff --git a/src/net/sock_posix.go b/src/net/sock_posix.go
+index cc812e3..0c96087 100644
+--- a/src/net/sock_posix.go
++++ b/src/net/sock_posix.go
+@@ -164,7 +164,7 @@ func (fd *netFD) listenStream(ctx context.Context, laddr sockaddr, backlog int,
+ 	if err = syscall.Bind(fd.pfd.Sysfd, lsa); err != nil {
+ 		return os.NewSyscallError("bind", err)
+ 	}
+-	if err = listenFunc(fd.pfd.Sysfd, backlog); err != nil {
++	if err = listenFunc(fd.pfd.Sysfd, listenBacklog(fd.family, backlog)); err != nil {
+ 		return os.NewSyscallError("listen", err)
+ 	}
+ 	if err = fd.init(); err != nil {
+diff --git a/src/net/sock_windows.go b/src/net/sock_windows.go
+index a519909..d7e3d8d 100644
+--- a/src/net/sock_windows.go
++++ b/src/net/sock_windows.go
+@@ -11,12 +11,27 @@ import (
+ )
+ 
+ func maxListenerBacklog() int {
+-	// When the socket backlog is SOMAXCONN, Windows will set the backlog to
+-	// "a reasonable maximum value".
+-	// See: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-listen
++	// Return syscall.SOMAXCONN so non-TCP address families (such as AF_UNIX)
++	// and callers of listenerBacklog keep their existing positive value.
++	// For TCP sockets, listenBacklog translates SOMAXCONN to SOMAXCONN_HINT.
+ 	return syscall.SOMAXCONN
+ }
+ 
++func listenBacklog(family, backlog int) int {
++	// Winsock caps SOMAXCONN (0x7fffffff) and positive backlogs > 200 at 200
++	// for TCP on Windows. SOMAXCONN_HINT(n) (defined in winsock2.h as -n,
++	// clamped by Windows to [200, 65535]) has been supported by the Microsoft
++	// TCP/IP service provider since Windows 8 / Windows Server 2012.
++	// Translate only AF_INET/AF_INET6 SOMAXCONN to -4096 (matching Linux 5.4+'s
++	// default somaxconn while bounding worst-case kernel NonPagedPool usage)
++	// so AF_UNIX sockets continue to receive syscall.SOMAXCONN unchanged.
++	// See: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-listen
++	if (family == syscall.AF_INET || family == syscall.AF_INET6) && backlog == syscall.SOMAXCONN {
++		return -4096
++	}
++	return backlog
++}
++
+ func sysSocket(family, sotype, proto int) (syscall.Handle, error) {
+ 	s, err := wsaSocketFunc(int32(family), int32(sotype), int32(proto),
+ 		nil, 0, windows.WSA_FLAG_OVERLAPPED|windows.WSA_FLAG_NO_HANDLE_INHERIT)

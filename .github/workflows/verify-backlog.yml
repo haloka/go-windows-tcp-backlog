@@ -1,0 +1,289 @@
+name: Verify Windows Server Backlog & Go Tip Option B Patch
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      run_gotip_build:
+        description: "Clone golang/go, apply stdlib_option_b.patch, build Go, and run go test -short net"
+        type: boolean
+        default: true
+      go_ref:
+        description: "golang/go branch, tag, or commit ref to patch and test"
+        type: string
+        default: "master"
+
+jobs:
+  windows-sku-probe:
+    name: SKU Probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          check-latest: true
+          cache: false
+
+      - name: Collect Windows Server SKU & AFD/TCP stack environment
+        shell: pwsh
+        run: |
+          $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          $goVer = (go version)
+          $dynPorts = (netsh int ipv4 show dynamicport tcp | Out-String).Trim()
+          $afdParams = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\AFD\Parameters' -ErrorAction SilentlyContinue |
+            Select-Object EnableDynamicBacklog, MinimumDynamicBacklog, MaximumDynamicBacklog, DynamicBacklogGrowthDelta |
+            Format-List | Out-String
+          $tcpParams = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -ErrorAction SilentlyContinue |
+            Select-Object TcpTimedWaitDelay, MaxUserPort |
+            Format-List | Out-String
+
+          Write-Output "=== OS & Go ==="
+          Write-Output "Runner: ${{ matrix.os }}"
+          Write-Output "ProductName: $($cv.ProductName)"
+          Write-Output "EditionID: $($cv.EditionID)"
+          Write-Output "DisplayVersion: $($cv.DisplayVersion)"
+          Write-Output "Build: $($cv.CurrentBuild).$($cv.UBR)"
+          Write-Output "OSVersion: $([Environment]::OSVersion.VersionString)"
+          Write-Output "LogicalCPUs: $([Environment]::ProcessorCount)"
+          Write-Output "Go: $goVer"
+          Write-Output "`n=== Dynamic Port Range ===`n$dynPorts"
+          Write-Output "`n=== AFD\Parameters (empty means OS default) ===`n$($afdParams.Trim())"
+          Write-Output "`n=== Tcpip\Parameters (empty means OS default) ===`n$($tcpParams.Trim())"
+
+          @"
+          ## Windows SKU Probe: ``${{ matrix.os }}``
+          - **OS**: $($cv.ProductName) ($($cv.EditionID)), Build ``$($cv.CurrentBuild).$($cv.UBR)``
+          - **Go**: ``$goVer``
+          - **CPUs**: $([Environment]::ProcessorCount)
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Run minimal repro (TestWindowsDefaultListenBacklog)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $out = (go test -v -count=1 -run TestWindowsDefaultListenBacklog . 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+          Write-Output $out
+          Write-Output "Minimal repro exit code: $code (exit 1 means default net.Listen failed < 300 pending conns)"
+          @"
+          ### Minimal Repro (``TestWindowsDefaultListenBacklog``, exit=$code)
+          ``````text
+          $($out.Trim())
+          ``````
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($code -ne 0 -and $code -ne 1) {
+            exit $code
+          }
+          if ($out -notmatch '--- PASS: TestWindowsDefaultListenBacklog/SOMAXCONN_HINT_4096') {
+            Write-Error "Unexpected failure: SOMAXCONN_HINT_4096 subtest did not pass."
+            exit 1
+          }
+          $global:LASTEXITCODE = 0
+          exit 0
+
+      - name: Run full SKU boundary probe (IPv4 / IPv6 / Dual-Stack / Re-Listen / AF_UNIX)
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $out = (go test -v -count=1 -run TestWindowsSKUProbe . 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+          Write-Output $out
+          @"
+          ### Exact Backlog Capacity Probe (``TestWindowsSKUProbe``)
+          ``````text
+          $($out.Trim())
+          ``````
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($code -ne 0) { exit $code }
+
+      - name: Run 2-process burst comparison (default SOMAXCONN vs SOMAXCONN_HINT(4096))
+        shell: pwsh
+        run: |
+          go build -o .\winnetbench.exe ./cmd/winnetbench
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $lines = @()
+          foreach ($mode in @('default', 'hint4096')) {
+            $port = if ($mode -eq 'default') { 28201 } else { 28202 }
+            $srvLog = "srv_$mode.log"
+            $srvErr = "srv_$mode.err.log"
+            Remove-Item $srvLog, $srvErr -Force -ErrorAction SilentlyContinue
+            $srv = Start-Process -FilePath .\winnetbench.exe `
+              -ArgumentList '-role','server','-mode','tcp','-backlog',$mode,'-addr',"127.0.0.1:$port",'-duration','5m' `
+              -RedirectStandardOutput $srvLog -RedirectStandardError $srvErr `
+              -PassThru -NoNewWindow
+            try {
+              $ready = $false
+              for ($i = 0; $i -lt 150; $i++) {
+                if ($srv.HasExited) {
+                  $errTxt = if (Test-Path $srvErr) { Get-Content $srvErr -Raw } else { '' }
+                  throw "Server ($mode) exited early with code $($srv.ExitCode): $errTxt"
+                }
+                if ((Test-Path $srvLog) -and ((Get-Content $srvLog -Raw) -match 'READY ')) {
+                  $ready = $true
+                  break
+                }
+                Start-Sleep -Milliseconds 100
+              }
+              if (-not $ready) {
+                throw "Server ($mode) did not print READY within 15s"
+              }
+
+              foreach ($c in @(256, 512, 1024)) {
+                if ($srv.HasExited) {
+                  throw "Server ($mode) exited unexpectedly before c=$c"
+                }
+                $res = (.\winnetbench.exe -role client -mode burst-tcp -addr "127.0.0.1:$port" -c $c -sem 64 -trials 3 2>&1 | Out-String).Trim()
+                if ($LASTEXITCODE -ne 0) {
+                  throw "Client ($mode c=$c) failed with exit code ${LASTEXITCODE}: $res"
+                }
+                if ($srv.HasExited) {
+                  throw "Server ($mode) exited unexpectedly during c=$c"
+                }
+                Write-Output "[$mode c=$c]`n$res"
+                $lines += "[$mode c=$c]`n$res"
+              }
+            } finally {
+              if (-not $srv.HasExited) {
+                Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
+              }
+            }
+          }
+
+          @"
+          ### Two-Process Pure TCP Burst (``winnetbench``, sem=64, 3 trials/cell)
+          ``````text
+          $($lines -join "`n")
+          ``````
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+  gotip-patch-verify:
+    name: Go Tip + Option B Patch (${{ matrix.os }})
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_gotip_build }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, ubuntu-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          path: repro
+
+      - name: Setup bootstrap Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          check-latest: true
+          cache: false
+
+      - name: Shallow clone golang/go (LF line endings)
+        shell: bash
+        env:
+          GO_REF: ${{ inputs.go_ref || 'master' }}
+        run: |
+          git clone -c core.autocrlf=false --depth 1 --branch "$GO_REF" https://github.com/golang/go.git go-tip
+          cd go-tip
+          HEAD_SHA=$(git rev-parse HEAD)
+          HEAD_DATE=$(git show -s --format=%ci HEAD)
+          echo "golang/go ($GO_REF) HEAD: $HEAD_SHA ($HEAD_DATE)"
+          echo "HEAD_SHA=$HEAD_SHA" >> "$GITHUB_ENV"
+
+      - name: Verify and apply stdlib_option_b.patch
+        shell: bash
+        run: |
+          cd go-tip
+          git apply --check ../repro/stdlib_option_b.patch
+          git apply ../repro/stdlib_option_b.patch
+          git diff --stat
+
+      - name: Build patched Go toolchain (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "delims=" %%i in ('go env GOROOT') do set "GOROOT_BOOTSTRAP=%%i"
+          set CGO_ENABLED=0
+          cd /d go-tip\src || exit /b 1
+          call make.bat
+
+      - name: Build patched Go toolchain (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          export GOROOT_BOOTSTRAP="$(go env GOROOT)"
+          cd go-tip/src
+          ./make.bash
+
+      - name: Run go test -short -count=1 net & verify repro turns GREEN (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Override runner's pre-set system GOROOT so go-tip uses its own patched stdlib.
+          $env:GOROOT = (Resolve-Path .\go-tip).Path
+          $env:GOTOOLCHAIN = 'local'
+          $goTip = Join-Path $env:GOROOT 'bin\go.exe'
+          $ver = (& $goTip version)
+          Write-Output "Built patched toolchain: $ver (GOROOT=$env:GOROOT)"
+
+          Write-Output "`n=== 1. New regression tests: TestListenBacklog & TestTCPListenerBacklog ==="
+          $regOut = (& $goTip test -v -count=1 -run '^(TestListenBacklog|TestTCPListenerBacklog)$' net 2>&1 | Out-String)
+          $regCode = $LASTEXITCODE
+          Write-Output $regOut
+          if ($regCode -ne 0) { exit $regCode }
+          if ($regOut -notmatch '--- PASS: TestListenBacklog' -or $regOut -notmatch '--- PASS: TestTCPListenerBacklog') {
+            Write-Error "Expected both TestListenBacklog and TestTCPListenerBacklog to run and pass."
+            exit 1
+          }
+
+          Write-Output "`n=== 2. Stdlib net package test suite (-short) ==="
+          & $goTip test -short -count=1 net
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Write-Output "`n=== 3. Re-run standalone minimal repro (must now PASS both subtests) ==="
+          Push-Location .\repro
+          $reproOut = (& $goTip test -v -count=1 -run TestWindowsDefaultListenBacklog . 2>&1 | Out-String)
+          $reproCode = $LASTEXITCODE
+          Pop-Location
+          Write-Output $reproOut
+          if ($reproCode -ne 0) { exit $reproCode }
+
+          @"
+          ## Go Tip Option B Verification: ``${{ matrix.os }}``
+          - **Base commit**: ``$env:HEAD_SHA``
+          - **Patched toolchain**: ``$ver``
+          - **``TestListenBacklog`` & ``TestTCPListenerBacklog``**: PASS
+          - **``go test -short -count=1 net``**: PASS
+          - **``TestWindowsDefaultListenBacklog``**: PASS (both ``default_net_Listen`` and ``SOMAXCONN_HINT_4096``)
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Run go test -short -count=1 net (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          export GOROOT="$(pwd)/go-tip"
+          export GOTOOLCHAIN=local
+          GOTIP="$GOROOT/bin/go"
+          VER="$("$GOTIP" version)"
+          echo "Built patched toolchain: $VER (GOROOT=$GOROOT)"
+          "$GOTIP" test -short -count=1 net
+          {
+            echo "## Go Tip Option B Verification: \`${{ matrix.os }}\`"
+            echo "- **Base commit**: \`$HEAD_SHA\`"
+            echo "- **Patched toolchain**: \`$VER\`"
+            echo "- **\`go test -short -count=1 net\`**: PASS"
+          } >> "$GITHUB_STEP_SUMMARY"
