@@ -1,6 +1,5 @@
-<!-- Proposed Issue Title:
-net: on Windows, TCP listeners get a backlog of 200 despite requesting SOMAXCONN
--->
+> **Filed upstream as:** [golang/go#84519](https://github.com/golang/go/issues/84519)
+> **Title:** `net: on Windows, TCP listeners get a backlog of 200 despite requesting SOMAXCONN`
 
 ### Go version
 - Tested on `go1.27.4 windows/amd64` (Windows 11 Workstation), `go1.27.5 windows/amd64` (Windows Server 2022 & 2025 Datacenter), and `go1.28-devel_7e6bb527` (`master` commit `7e6bb52768`, verified `src/net/sock_windows.go` is unchanged).
@@ -174,7 +173,7 @@ We propose:
 2. Adding a `listenBacklog(family, backlog)` helper called in `netFD.listenStream` (`src/net/sock_posix.go`) before `listenFunc` (so `main_windows_test.go`'s `sw.Listen` hook still exercises it) that translates `syscall.SOMAXCONN` to `-4096` (`SOMAXCONN_HINT(4096)`) **only for `AF_INET` and `AF_INET6`**.
 
 Why this shape and value (`4096` vs `65535`, TCP-only):
-- **Zero change to `AF_UNIX`**: Microsoft documents `SOMAXCONN_HINT` only for the Microsoft TCP/IP provider. Empirically on **Windows 11, Windows Server 2022, and Windows Server 2025**, `afunix.sys` multiplies the backlog by 5x (`backlog=5 -> 25`, `200 / SOMAXCONN / 4096 -> 1,000`, whereas `-4096 -> >1,200`, i.e., `~20,480`). Translating only `AF_INET`/`AF_INET6` when `backlog == syscall.SOMAXCONN` leaves `AF_UNIX` completely unchanged.
+- **Zero change to `AF_UNIX`**: Microsoft documents `SOMAXCONN_HINT` only for the Microsoft TCP/IP provider. Empirically on **Windows 11, Windows Server 2022, and Windows Server 2025**, `afunix.sys` multiplies the backlog by 5x (`backlog=5 -> 25`, `200 / SOMAXCONN / 4096 -> 1,000`, whereas `-4096` queued all `1,200/1,200` tested without overflow). Translating only `AF_INET`/`AF_INET6` when `backlog == syscall.SOMAXCONN` leaves `AF_UNIX` completely unchanged.
 - **Bounded kernel NonPagedPool under flood (`4096` vs `65535`)**:
   - **1,000 idle TCP listeners**: process `QuotaNonPagedPoolUsage` delta `+482 KiB` (`SOMAXCONN`) vs `+515 KiB` (`-4096`) — no upfront per-slot allocation.
   - **Saturated unaccepted queue (system-wide `GetPerformanceInfo().KernelNonpaged`)**:

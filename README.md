@@ -7,9 +7,9 @@ Independent root-cause analysis, minimal reproducers, Windows Server SKU verific
 | Stage | Status | Reference |
 |---|---|---|
 | Local Windows 11 RCA & 2-Process Benchmarks | Completed | [REPORT.md](./REPORT.md) |
-| Windows Server 2022 & 2025 CI Verification + `gotip` Regression | **Completed (5/5 PASS)** | [Actions Run #52677916978](https://github.com/haloka/go-windows-tcp-backlog/actions/runs/52677916978) |
-| Upstream `golang/go` Issue | Ready to file | [UPSTREAM_ISSUE_DRAFT.md](./UPSTREAM_ISSUE_DRAFT.md) |
-| Upstream Gerrit CL (Option B) | Verified on `go1.28-devel_7e6bb527` | [stdlib_option_b.patch](./stdlib_option_b.patch) |
+| Windows Server 2022 & 2025 CI Verification + `gotip` Regression | **Completed (5/5 PASS)** | [Actions Run #52677916978](https://github.com/haloka/go-windows-tcp-backlog/actions/runs/52677916978) / [#52678833198](https://github.com/haloka/go-windows-tcp-backlog/actions/runs/52678833198) |
+| Upstream `golang/go` Issue | **Opened** | [golang/go#84519](https://github.com/golang/go/issues/84519) ([draft](./UPSTREAM_ISSUE_DRAFT.md)) |
+| Upstream Gerrit CL (Option B) | Ready once direction confirmed | [stdlib_option_b.patch](./stdlib_option_b.patch) |
 
 ## Verified Across 3 Windows SKUs + Linux (`gotip`)
 
