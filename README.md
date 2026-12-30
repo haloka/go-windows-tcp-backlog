@@ -7,13 +7,24 @@ Independent root-cause analysis, minimal reproducers, Windows Server SKU verific
 | Stage | Status | Reference |
 |---|---|---|
 | Local Windows 11 RCA & 2-Process Benchmarks | Completed | [REPORT.md](./REPORT.md) |
-| Windows Server 2022 & 2025 CI Verification | Workflow ready | [.github/workflows/verify-backlog.yml](./.github/workflows/verify-backlog.yml) |
-| Upstream `golang/go` Issue | Draft ready (awaiting Server CI numbers) | [UPSTREAM_ISSUE_DRAFT.md](./UPSTREAM_ISSUE_DRAFT.md) |
-| Upstream Gerrit CL (Option B) | Patch preview verified on `master` | [stdlib_option_b.patch](./stdlib_option_b.patch) |
+| Windows Server 2022 & 2025 CI Verification + `gotip` Regression | **Completed (5/5 PASS)** | [Actions Run #52677916978](https://github.com/haloka/go-windows-tcp-backlog/actions/runs/52677916978) |
+| Upstream `golang/go` Issue | Ready to file | [UPSTREAM_ISSUE_DRAFT.md](./UPSTREAM_ISSUE_DRAFT.md) |
+| Upstream Gerrit CL (Option B) | Verified on `go1.28-devel_7e6bb527` | [stdlib_option_b.patch](./stdlib_option_b.patch) |
+
+## Verified Across 3 Windows SKUs + Linux (`gotip`)
+
+Every probe row (IPv4, IPv6, dual-stack, plain Winsock re-`listen`, and `AF_UNIX` 5x scaling) reproduced **identically** on Windows 11 Workstation, Windows Server 2022 Datacenter, and Windows Server 2025 Datacenter (with default `AFD\Parameters`):
+
+| OS / Build | Unpatched Go | Default `net.Listen` Cap (IPv4 / IPv6 / Dual-Stack) | `AF_UNIX` (`5 / SOMAXCONN / -4096`) | 2-Proc TCP Burst `c=1024` (`default` vs `hint4096`) | Patched `go1.28-devel_7e6bb527` |
+|---|---|---|---|---|---|
+| **Windows 11 Workstation** (`10.0.26200.0`) | `go1.27.4` | **200 / 200 / 200** (`10061`) | `25 / 1,000 / >1,200` | `4,093/5,120` err vs **0 err** | — (verified on Server CI) |
+| **Windows Server 2022 Datacenter** (`20348.6019`) | `go1.27.5` | **200 / 200 / 200** (`10061`) | `25 / 1,000 / >1,200` | `1,871/3,072` err (60.9%) vs **0/3,072** | `ok net 8.787s`, repro **PASS** |
+| **Windows Server 2025 Datacenter** (`26100.34034`) | `go1.27.5` | **200 / 200 / 200** (`10061`) | `25 / 1,000 / >1,200` | `1,861/3,072` err (60.6%) vs **0/3,072** | `ok net 6.414s`, repro **PASS** |
+| **Ubuntu Linux** (`ubuntu-latest`) | — | — | — | — | `ok net 3.548s` |
 
 ## Summary
 
-On Windows, Go's `net.maxListenerBacklog()` in `src/net/sock_windows.go` returns `syscall.SOMAXCONN` (`0x7fffffff`). Empirically on Windows 11 (`10.0.26200.0`), Winsock / `tcpip.sys` caps `SOMAXCONN` and any positive backlog `> 200` at **200** across IPv4, IPv6, and dual-stack sockets.
+On Windows, Go's `net.maxListenerBacklog()` in `src/net/sock_windows.go` returns `syscall.SOMAXCONN` (`0x7fffffff`). Across Windows 11, Windows Server 2022, and Windows Server 2025, Winsock / `tcpip.sys` caps `SOMAXCONN` and any positive backlog `> 200` at **200** for IPv4, IPv6, and dual-stack TCP listeners.
 
 - **Go loopback clients (`127.0.0.0/8`, `::1`)** fail immediately (`<1 ms`) with `WSAECONNREFUSED (10061)` on bursts `> 200` due to `SIO_TCP_INITIAL_RTO` (`#23366`).
 - **Non-Go / raw Winsock clients** experience `500 ms - 1,250 ms` connect stalls or ~2 s failures.
@@ -27,7 +38,7 @@ On Windows, Go's `net.maxListenerBacklog()` in `src/net/sock_windows.go` returns
 - [`cmd/winnetbench/main.go`](./cmd/winnetbench/main.go) — Two-process TCP burst & HTTP/1.1 Keep-Alive / Chunked load harness (QPC timing, CPU affinity mask, Winsock errno breakdown, pprof/trace).
 - [`pinner_windows_test.go`](./pinner_windows_test.go) — Separate microbenchmark isolating Go 1.27 `CL 753560` (`runtime.Pinner`) `span.speciallock` contention (kept strictly out of the backlog Issue).
 - [`REPORT.md`](./REPORT.md) — Complete Chinese root-cause analysis report with control-variable tables and profiling breakdown.
-- [`UPSTREAM_ISSUE_DRAFT.md`](./UPSTREAM_ISSUE_DRAFT.md) — Ready-to-file English `golang/go` Issue draft.
+- [`UPSTREAM_ISSUE_DRAFT.md`](./UPSTREAM_ISSUE_DRAFT.md) — Ready-to-file English `golang/go` Issue text (updated with Windows Server 2022/2025 & `gotip` CI results).
 - [`stdlib_option_b.patch`](./stdlib_option_b.patch) — Unified diff preview against `golang/go` `master` (includes unit test `TestListenBacklog` and integration test `TestTCPListenerBacklog`).
 - [`.github/workflows/verify-backlog.yml`](./.github/workflows/verify-backlog.yml) — GitHub Actions workflow verifying `windows-2022`, `windows-2025`, and `ubuntu-latest`.
 - [`LICENSE`](./LICENSE) — MIT License.
@@ -41,9 +52,3 @@ go test -v -count=1 -run TestWindowsDefaultListenBacklog .
 # Full SKU capacity probe (IPv4 / IPv6 / dual-stack / re-listen / AF_UNIX):
 go test -v -count=1 -run TestWindowsSKUProbe .
 ```
-
-## GitHub Actions Verification Matrix
-
-Pushing to `main` or `master` (or running `workflow_dispatch`) executes two jobs:
-1. **`windows-sku-probe`** (`windows-2022`, `windows-2025`): Logs exact OS Edition/Build, dynamic port range, and default `AFD\Parameters` / `Tcpip\Parameters`; runs `TestWindowsDefaultListenBacklog`, `TestWindowsSKUProbe`, and a 2-process `winnetbench` burst comparison (`default` vs `hint4096`).
-2. **`gotip-patch-verify`** (`windows-2022`, `windows-2025`, `ubuntu-latest`): Shallow-clones `golang/go` `master` (or custom `go_ref`), applies `stdlib_option_b.patch`, builds Go from source, runs `TestListenBacklog`, `TestTCPListenerBacklog`, `go test -short -count=1 net`, and confirms `TestWindowsDefaultListenBacklog` turns GREEN on Windows Server 2022 and 2025.

@@ -167,7 +167,11 @@
 4. 修复最小复现中 `os.NewFile` 对 Winsock `SOCKET` 调用 `CloseHandle` 的缺陷；
 5. 收窄上游 Issue 断言边界，不将单机 LAN IP 探针夸大为双机跨网抓包。
 
-### 待通过 GitHub Actions 完成的剩余验证
-1. **Windows Server 2022 / 2025 SKU 实机验证**：通过 `.github/workflows/verify-backlog.yml` 在 `windows-2022` 与 `windows-2025` 上实跑 `TestWindowsDefaultListenBacklog`、`TestWindowsSKUProbe` 与双进程突发对比。
-2. **`gotip` 应用 Option B 补丁全量回归**：在 `windows-2022`、`windows-2025` 与 `ubuntu-latest` 三端编译 `golang/go` `master`，跑完新增单测 `TestListenBacklog` / `TestTCPListenerBacklog`、`go test -short -count=1 net` 及复现转绿验证。
-3. **Go 1.26 vs Go 1.27 (`CL 753560`) 端到端真实 Socket I/O A/B 对照**：后续如拟另开性能 Issue 再行补测。
+### 已完成的 GitHub Actions 跨 SKU 与 `gotip` 补丁回归验证
+公开 CI 运行记录：[Actions Run #52677916978](https://github.com/haloka/go-windows-tcp-backlog/actions/runs/52677916978)（5/5 任务一次性全绿，基准 `golang/go` `master` 提交 `7e6bb52768a80e5a21fb3d2f7ec7d33cd06131a5`）：
+1. **Windows Server 2022 Datacenter**（`21H2`, Build `20348.6019`, `go1.27.5`, `AFD\Parameters` 默认空）：18 行 `TestWindowsSKUProbe` 边界探针与 Windows 11 100% 一致（IPv4/IPv6/双栈均精确截断在 200，二次 `listen(-4096)` 静默忽略，`AF_UNIX` 呈 5× 缩放）；双进程 `c=1024` 突发 `default` 3/3 轮失败（1,871/3,072 = 60.9% `errno=10061`），`hint4096` 0/3 轮失败（3,072/3,072 全通）。打 Option B 补丁编译 `go1.28-devel_7e6bb527` 后，`TestListenBacklog (0.00s)`、`TestTCPListenerBacklog (0.04s)`、`go test -short -count=1 net (8.787s)` 与 `TestWindowsDefaultListenBacklog (0.09s)` 全绿通过。
+2. **Windows Server 2025 Datacenter**（`24H2`, Build `26100.34034`, `go1.27.5`, `AFD\Parameters` 默认空）：18 行边界探针同样 100% 一致；双进程 `c=1024` 突发 `default` 3/3 轮失败（1,861/3,072 = 60.6% `errno=10061`），`hint4096` 0/3 轮失败（3,072/3,072 全通）。打补丁后 `TestListenBacklog (0.00s)`、`TestTCPListenerBacklog (0.03s)`、`go test -short -count=1 net (6.414s)` 与 `TestWindowsDefaultListenBacklog (0.07s)` 全绿通过。
+3. **Ubuntu Linux (`ubuntu-latest`)**：打补丁编译 `go1.28-devel_7e6bb527` 后 `go test -short -count=1 net` **`3.548s` PASS**，确认 Unix 侧零回归。
+
+### 独立后续分支（与本 Backlog Issue 严格拆分）
+- **Go 1.26 vs Go 1.27 (`CL 753560` `runtime.Pinner`) 端到端真实 Socket I/O A/B 对照**：拟作为独立的第二枪运行时性能议题另行验证与提交。
